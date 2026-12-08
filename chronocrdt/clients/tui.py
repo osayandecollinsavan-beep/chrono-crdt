@@ -19,7 +19,6 @@ from chronocrdt.gateway.ws_protocol import (
     read_ws_frame,
 )
 
-
 def _encode_masked_ws_text(message: str) -> bytes:
     """Encode a UTF-8 string into a masked RFC 6455 client-to-server text frame."""
     payload = message.encode("utf-8")
@@ -36,7 +35,6 @@ def _encode_masked_ws_text(message: str) -> bytes:
 
     masked = bytes(payload[i] ^ mask_key[i % 4] for i in range(length))
     return header + mask_key + masked
-
 
 class TerminalEditorClient:
     """Interactive ANSI terminal editor running as a Thin Client over WebSockets."""
@@ -62,12 +60,12 @@ class TerminalEditorClient:
         self._running: bool = True
 
     def _render_screen(self) -> None:
-        """Draw the TUI header, live document view, and status footer."""
-        # Enable ANSI escape codes on Windows 10/11 consoles
+        """Draw the TUI header, live document view, and status footer in place."""
         if os.name == "nt":
             os.system("")
 
-        sys.stdout.write("\033[2J\033[H")  # Clear screen & move cursor home
+        # Clear scrollback + viewport, move home, and hide native cursor to prevent flicker
+        sys.stdout.write("\033[?25l\033[3J\033[2J\033[H")
         sys.stdout.write(
             "\033[1;36m=== ChronoCRDT Terminal Studio (Thin Client) ===\033[0m\r\n"
         )
@@ -239,7 +237,6 @@ class TerminalEditorClient:
         writer.close()
         await writer.wait_closed()
 
-
 def main() -> None:
     """CLI entrypoint for launching the ChronoCRDT Terminal UI."""
     topic = sys.argv[1] if len(sys.argv) > 1 else "default-doc"
@@ -249,8 +246,9 @@ def main() -> None:
     except KeyboardInterrupt:
         pass
     finally:
-        sys.stdout.write("\r\nExited ChronoCRDT TUI.\r\n")
-
+        # Restore native terminal cursor on exit
+        sys.stdout.write("\033[?25h\r\nExited ChronoCRDT TUI.\r\n")
+        sys.stdout.flush()
 
 if __name__ == "__main__":
     main()
