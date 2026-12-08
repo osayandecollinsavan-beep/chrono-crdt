@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "chronocrdt"
+version = "0.1.0"
+description = "A distributed, local-first collaborative state engine powered by the ChronoLog TCP Pub/Sub commit log and Vortex sequence CRDTs."
+readme = "README.md"
+license = { text = "MIT" }
+authors = [
+    { name = "Osayande Collins Avan" }
+]
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+chronolog-broker = "chronocrdt.broker.server:main"
+chronocrdt-gateway = "chronocrdt.gateway.server:main"
+chronocrdt-tui = "chronocrdt.clients.tui:main"
+
+[tool.setuptools.packages.find]
+include = ["chronocrdt*"]

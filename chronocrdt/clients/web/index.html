@@ -1,0 +1,472 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChronoCRDT — Distributed Telemetry &amp; Collaborative Studio</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --border: #1f2937;
+      --text: #e5e7eb;
+      --muted: #9ca3af;
+      --accent: #38bdf8;
+      --green: #34d399;
+      --amber: #fbbf24;
+      --red: #f87171;
+      --mono: "Cascadia Code", "Fira Code", Consolas, monospace;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand h1 { font-size: 1.15rem; color: var(--accent); letter-spacing: 0.5px; }
+    .brand small { color: var(--muted); font-size: 0.78rem; }
+    .controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    input, button {
+      background: #1f2937;
+      color: var(--text);
+      border: 1px solid #374151;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 0.85rem;
+    }
+    button { cursor: pointer; font-weight: 600; transition: 0.15s; }
+    button:hover { border-color: var(--accent); }
+    button.offline-active { background: #7f1d1d; border-color: var(--red); color: #fecaca; }
+    .badge {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      padding: 4px 8px;
+      border-radius: 4px;
+      background: #1e293b;
+      border: 1px solid #334155;
+    }
+    .status-dot {
+      display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+      margin-right: 6px; background: var(--green);
+    }
+    .status-dot.off { background: var(--red); }
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      overflow: hidden;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; grid-template-rows: 1fr 1fr; }
+    }
+    .pane {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      border-right: 1px solid var(--border);
+    }
+    .pane-header {
+      background: #0f172a;
+      padding: 10px 16px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.82rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+    textarea {
+      flex: 1;
+      width: 100%;
+      background: var(--bg);
+      color: #f8fafc;
+      border: none;
+      outline: none;
+      resize: none;
+      padding: 20px;
+      font-family: var(--mono);
+      font-size: 1rem;
+      line-height: 1.6;
+    }
+    .telemetry-feed {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .frame-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-left: 3px solid var(--accent);
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .frame-meta {
+      display: flex;
+      justify-content: space-between;
+      color: var(--amber);
+      margin-bottom: 4px;
+    }
+    .frame-hex { color: var(--green); word-break: break-all; margin-bottom: 4px; }
+    .frame-op { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>ChronoCRDT Telemetry Studio</h1>
+      <small>Created by Osayande Collins Avan • Thick Client (Vortex CRDT + ChronoLog TCP)</small>
+    </div>
+    <div class="controls">
+      <span class="badge"><span id="statusDot" class="status-dot"></span><span id="statusText">Connected</span></span>
+      <span class="badge">Site: <strong id="siteBadge">-</strong></span>
+      <span class="badge">Clock: <strong id="clockBadge">0</strong></span>
+      <span class="badge">Offset: <strong id="offsetBadge">-1</strong></span>
+      <input id="topicInput" type="text" value="default-doc" title="Document Topic" />
+      <button id="switchBtn">Switch Topic</button>
+      <button id="offlineBtn">Simulate Offline</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="pane">
+      <div class="pane-header">
+        <span>Collaborative Document (Thick Client Mode: crdt_native)</span>
+        <span id="queueBadge">Offline Outbox: 0 ops</span>
+      </div>
+      <textarea id="editor" spellcheck="false" placeholder="Start typing here... Open a second tab or run chronocrdt-tui to watch conflict-free sync!"></textarea>
+    </section>
+
+    <section class="pane">
+      <div class="pane-header">
+        <span>Live ChronoLog 14-Byte Binary Wire &amp; CRDT Stream</span>
+        <button id="clearLogBtn" style="padding: 2px 8px; font-size: 0.72rem;">Clear</button>
+      </div>
+      <div id="telemetryFeed" class="telemetry-feed"></div>
+    </section>
+  </main>
+
+  <script>
+    // Browser-side Vortex RGA Sequence CRDT implementation (Option A Thick Client)
+    class BrowserVortexRGA {
+      constructor(siteId) {
+        this.siteId = siteId;
+        this.clock = 0;
+        this.nodes = [{ id: [0, ""], origin: [0, ""], val: "", deleted: true }];
+        this.seen = new Set();
+        this.pending = [];
+      }
+
+      static cmpId(a, b) {
+        if (a[0] !== b[0]) return a[0] - b[0];
+        if (a[1] === b[1]) return 0;
+        return a[1] > b[1] ? 1 : -1;
+      }
+
+      static eqId(a, b) {
+        return a[0] === b[0] && a[1] === b[1];
+      }
+
+      static keyOf(op, id) {
+        return `${op}:${id[0]}:${id[1]}`;
+      }
+
+      findIndex(id) {
+        for (let i = 0; i < this.nodes.length; i++) {
+          if (BrowserVortexRGA.eqId(this.nodes[i].id, id)) return i;
+        }
+        return -1;
+      }
+
+      originForInsertPos(visiblePos) {
+        if (visiblePos <= 0) return [0, ""];
+        let seen = 0;
+        for (let i = 1; i < this.nodes.length; i++) {
+          if (!this.nodes[i].deleted) {
+            seen++;
+            if (seen === visiblePos) return this.nodes[i].id;
+          }
+        }
+        return this.nodes[this.nodes.length - 1].id;
+      }
+
+      visibleToInternalIndex(visiblePos) {
+        let seen = 0;
+        for (let i = 1; i < this.nodes.length; i++) {
+          if (!this.nodes[i].deleted) {
+            if (seen === visiblePos) return i;
+            seen++;
+          }
+        }
+        return -1;
+      }
+
+      localInsert(visiblePos, char) {
+        const origin = this.originForInsertPos(visiblePos);
+        this.clock += 1;
+        const id = [this.clock, this.siteId];
+        const op = { op: "insert", id, origin, val: char };
+        this.apply(op);
+        return op;
+      }
+
+      localDelete(visiblePos) {
+        const idx = this.visibleToInternalIndex(visiblePos);
+        if (idx === -1) return null;
+        const op = { op: "delete", id: this.nodes[idx].id };
+        this.apply(op);
+        return op;
+      }
+
+      apply(op) {
+        const key = BrowserVortexRGA.keyOf(op.op, op.id);
+        if (this.seen.has(key)) return false;
+        if (op.id[0] > this.clock) this.clock = op.id[0];
+
+        if (op.op === "insert") {
+          const originIdx = this.findIndex(op.origin);
+          if (originIdx === -1) {
+            this.pending.push(op);
+            return false;
+          }
+          let insertIdx = originIdx + 1;
+          while (insertIdx < this.nodes.length) {
+            if (BrowserVortexRGA.cmpId(this.nodes[insertIdx].id, op.id) > 0) {
+              insertIdx++;
+            } else {
+              break;
+            }
+          }
+          this.nodes.splice(insertIdx, 0, {
+            id: op.id,
+            origin: op.origin,
+            val: op.val,
+            deleted: false,
+          });
+          this.seen.add(key);
+          this.drainPending();
+          return true;
+        } else if (op.op === "delete") {
+          const targetIdx = this.findIndex(op.id);
+          if (targetIdx === -1) {
+            this.pending.push(op);
+            return false;
+          }
+          this.nodes[targetIdx].deleted = true;
+          this.seen.add(key);
+          return true;
+        }
+        return false;
+      }
+
+      drainPending() {
+        let progressed = true;
+        while (progressed && this.pending.length > 0) {
+          progressed = false;
+          const rest = [];
+          for (const op of this.pending) {
+            const can = op.op === "insert"
+              ? this.findIndex(op.origin) !== -1
+              : this.findIndex(op.id) !== -1;
+            if (can && this.apply(op)) {
+              progressed = true;
+            } else {
+              rest.push(op);
+            }
+          }
+          this.pending = rest;
+        }
+      }
+
+      loadSnapshot(nodes, clock) {
+        this.clock = clock;
+        this.nodes = [{ id: [0, ""], origin: [0, ""], val: "", deleted: true }, ...nodes];
+        this.seen.clear();
+        for (const n of nodes) {
+          this.seen.add(BrowserVortexRGA.keyOf("insert", n.id));
+          if (n.deleted) this.seen.add(BrowserVortexRGA.keyOf("delete", n.id));
+        }
+      }
+
+      render() {
+        return this.nodes.slice(1).filter(n => !n.deleted).map(n => n.val).join("");
+      }
+    }
+
+    const siteId = "web-" + Math.random().toString(16).slice(2, 6);
+    document.getElementById("siteBadge").textContent = siteId;
+
+    let rga = new BrowserVortexRGA(siteId);
+    let ws = null;
+    let simulatedOffline = false;
+    let outbox = [];
+    let lastKnownText = "";
+
+    const editor = document.getElementById("editor");
+    const clockBadge = document.getElementById("clockBadge");
+    const offsetBadge = document.getElementById("offsetBadge");
+    const queueBadge = document.getElementById("queueBadge");
+    const statusDot = document.getElementById("statusDot");
+    const statusText = document.getElementById("statusText");
+    const feed = document.getElementById("telemetryFeed");
+    const offlineBtn = document.getElementById("offlineBtn");
+
+    function updateBadges(offset) {
+      clockBadge.textContent = rga.clock;
+      if (offset !== undefined) offsetBadge.textContent = offset;
+      queueBadge.textContent = `Offline Outbox: ${outbox.length} ops`;
+    }
+
+    function appendTelemetry(event) {
+      const card = document.createElement("div");
+      card.className = "frame-card";
+      card.innerHTML = `
+        <div class="frame-meta">
+          <span>OFFSET #${event.offset} (${event.wire_bytes} bytes)</span>
+          <span>Clock: ${event.clock} | Nodes: ${event.total_nodes}</span>
+        </div>
+        <div class="frame-hex">HDR: ${event.wire_hex_header}</div>
+        <div class="frame-op">OP: ${JSON.stringify(event.op)}</div>
+      `;
+      feed.prepend(card);
+      if (feed.children.length > 80) feed.removeChild(feed.lastChild);
+    }
+
+    function sendOrQueue(op) {
+      if (!simulatedOffline && ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ crdt_op: op }));
+      } else {
+        outbox.push(op);
+      }
+      updateBadges();
+    }
+
+    function flushOutbox() {
+      while (outbox.length > 0 && ws && ws.readyState === WebSocket.OPEN) {
+        const op = outbox.shift();
+        ws.send(JSON.stringify({ crdt_op: op }));
+      }
+      updateBadges();
+    }
+
+    function connect(topic) {
+      if (ws) ws.close();
+      rga = new BrowserVortexRGA(siteId);
+      const proto = location.protocol === "https:" ? "wss:" : "ws:";
+      ws = new WebSocket(`${proto}//${location.host}/ws?topic=${encodeURIComponent(topic)}&mode=crdt_native&site=${siteId}`);
+
+      ws.onopen = () => {
+        if (!simulatedOffline) {
+          statusDot.classList.remove("off");
+          statusText.textContent = "Connected";
+          flushOutbox();
+        }
+      };
+
+      ws.onclose = () => {
+        statusDot.classList.add("off");
+        statusText.textContent = "Disconnected";
+      };
+
+      ws.onmessage = (e) => {
+        if (simulatedOffline) return;
+        const msg = JSON.parse(e.data);
+        if (msg.type === "snapshot") {
+          rga.loadSnapshot(msg.nodes, msg.clock);
+          lastKnownText = rga.render();
+          editor.value = lastKnownText;
+          updateBadges(msg.last_offset);
+        } else if (msg.type === "commit") {
+          const op = msg.op;
+          rga.apply(op);
+          const selStart = editor.selectionStart;
+          const prevLen = lastKnownText.length;
+          lastKnownText = rga.render();
+          if (editor.value !== lastKnownText) {
+            editor.value = lastKnownText;
+            const delta = lastKnownText.length - prevLen;
+            const nextPos = Math.max(0, Math.min(lastKnownText.length, selStart + delta));
+            editor.setSelectionRange(nextPos, nextPos);
+          }
+          updateBadges(msg.offset);
+          appendTelemetry(msg);
+        }
+      };
+    }
+
+    // Compute exact character diff on user input and emit Vortex CRDT operations
+    editor.addEventListener("input", () => {
+      const nextText = editor.value;
+      let start = 0;
+      while (start < lastKnownText.length && start < nextText.length && lastKnownText[start] === nextText[start]) {
+        start++;
+      }
+      let oldEnd = lastKnownText.length - 1;
+      let newEnd = nextText.length - 1;
+      while (oldEnd >= start && newEnd >= start && lastKnownText[oldEnd] === nextText[newEnd]) {
+        oldEnd--;
+        newEnd--;
+      }
+
+      // Delete removed characters right-to-left
+      for (let i = oldEnd; i >= start; i--) {
+        const op = rga.localDelete(i);
+        if (op) sendOrQueue(op);
+      }
+      // Insert added characters left-to-right
+      for (let i = start; i <= newEnd; i++) {
+        const op = rga.localInsert(i, nextText[i]);
+        if (op) sendOrQueue(op);
+      }
+      lastKnownText = rga.render();
+    });
+
+    offlineBtn.addEventListener("click", () => {
+      simulatedOffline = !simulatedOffline;
+      if (simulatedOffline) {
+        offlineBtn.textContent = "Reconnect & Sync";
+        offlineBtn.classList.add("offline-active");
+        statusDot.classList.add("off");
+        statusText.textContent = "Offline (Queuing CRDT Ops)";
+      } else {
+        offlineBtn.textContent = "Simulate Offline";
+        offlineBtn.classList.remove("offline-active");
+        statusDot.classList.remove("off");
+        statusText.textContent = "Connected";
+        flushOutbox();
+      }
+    });
+
+    document.getElementById("switchBtn").addEventListener("click", () => {
+      const topic = document.getElementById("topicInput").value.trim() || "default-doc";
+      feed.innerHTML = "";
+      connect(topic);
+    });
+
+    document.getElementById("clearLogBtn").addEventListener("click", () => {
+      feed.innerHTML = "";
+    });
+
+    connect("default-doc");
+  </script>
+</body>
+</html>

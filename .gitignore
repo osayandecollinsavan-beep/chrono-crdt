@@ -1,0 +1,24 @@
+# Python environments & bytecode
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+
+# Testing & linting caches
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local ChronoLog runtime data
+data/
+*.log
+*.idx
+
+# IDE & OS artifacts
+.vscode/
+.DS_Store
+Thumbs.db
